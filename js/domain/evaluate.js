@@ -9,7 +9,9 @@
  *  4. 兵态：过河兵奖励、中路兵加成。
  *  5. 九宫防御：双仕齐全、双相齐全各给完整防御奖励。
  *  6. 中路控制：非兵棋子占据中路(x∈3..5)给小奖励。
- *  7. 被将军惩罚：叶子局面己方被将军扣分，避免静止搜索无视杀机。
+ *  7. 炮架：炮四方向上存在遮挡子（可作炮架打子）给奖励。
+ *  8. 兵阵连通：己方兵横向相邻成对给奖励，强化兵阵联防。
+ *  9. 被将军惩罚：叶子局面己方被将军扣分，避免静止搜索无视杀机。
  *
  * 所有权重集中在 WEIGHTS，便于按对局结果调参；机动只统计 c/m/p/z，控制叶子开销。
  */
@@ -25,6 +27,8 @@ export const WEIGHTS = {
   pawnCenter: 6,      // 中路兵每枚
   defenseFull: 12,    // 双仕 / 双相 齐全每份
   centerPiece: 3,      // 非兵棋子占中路每枚
+  cannonMount: 8,     // 有架炮每门
+  pawnLink: 6,        // 并排兵每对（按左邻计数，不重复）
   checkPenalty: 18,   // 被将军叶子扣分
 };
 
@@ -32,6 +36,29 @@ export const WEIGHTS = {
 const MOBILITY_TYPES = new Set(["c", "m", "p", "z"]);
 
 const inCenter = (x) => x >= 3 && x <= 5;
+const inBoard = (x, y) => x >= 0 && x < COLS && y >= 0 && y < ROWS;
+
+/** 炮四方向任一侧存在第一个遮挡子，即视为有架（可隔子打子）。 */
+export function cannonHasMount(board, x, y) {
+  const rays = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  for (let r = 0; r < rays.length; r++) {
+    const dx = rays[r][0], dy = rays[r][1];
+    let nx = x + dx, ny = y + dy;
+    while (inBoard(nx, ny)) {
+      if (board[ny][nx]) return true;
+      nx += dx; ny += dy;
+    }
+  }
+  return false;
+}
+
+/** 兵的左邻为己方兵即记一对并排兵（只从右兵一侧计数，避免成对重复）。 */
+export function pawnLinked(board, x, y, side) {
+  return !!(inBoard(x - 1, y)
+    && board[y][x - 1]
+    && board[y][x - 1].side === side
+    && board[y][x - 1].type === "z");
+}
 
 /**
  * 统计单方累计估值（该方正视角，越大越优）。
@@ -47,6 +74,8 @@ function sideScore(board, side) {
   let centerPieces = 0;
   let advisors = 0;
   let elephants = 0;
+  let cannons = 0;
+  let pawnLinks = 0;
 
   for (let y = 0; y < ROWS; y++) {
     for (let x = 0; x < COLS; x++) {
@@ -60,10 +89,12 @@ function sideScore(board, side) {
         mobility += legalMoves(p.type, x, y, side, board).length;
       }
 
+      if (p.type === "p" && cannonHasMount(board, x, y)) cannons++;
       if (p.type === "z") {
         const crossed = side === 1 ? y <= 4 : y >= 5;
         if (crossed) pawnCrossed++;
         if (inCenter(x)) pawnCenter++;
+        if (pawnLinked(board, x, y, side)) pawnLinks++;
       } else if (inCenter(x)) {
         centerPieces++;
       }
@@ -83,6 +114,8 @@ function sideScore(board, side) {
     + pawnCrossed * WEIGHTS.pawnCrossed
     + pawnCenter * WEIGHTS.pawnCenter
     + centerPieces * WEIGHTS.centerPiece
+    + cannons * WEIGHTS.cannonMount
+    + pawnLinks * WEIGHTS.pawnLink
     + defense
     - check;
 }
@@ -110,7 +143,7 @@ export function evaluateSide(board, side) {
 /* ------------------------------------------------------------------ */
 
 function freshCounters() {
-  return { material: 0, psq: 0, pawnCrossed: 0, pawnCenter: 0, center: 0, adv: 0, ele: 0, mob: 0 };
+  return { material: 0, psq: 0, pawnCrossed: 0, pawnCenter: 0, center: 0, adv: 0, ele: 0, mob: 0, cannon: 0, link: 0 };
 }
 
 const mobKey = (side, x, y) => `${side},${x},${y}`;
@@ -126,6 +159,8 @@ export class EvalTracker {
   constructor(board) {
     this.c = { 1: freshCounters(), [-1]: freshCounters() };
     this.mobMap = new Map(); // `${side},x,y` -> 该子当前机动格数
+    this.screenMap = new Map(); // 有架炮登记：1 / 0
+    this.linkMap = new Map(); // 并排兵登记：1 / 0
     this.init(board);
   }
 
@@ -155,6 +190,32 @@ export class EvalTracker {
     if (p.type === "s") c.adv += sign;
     else if (p.type === "x") c.ele += sign;
 
+    if (p.type === "p") {
+      const key = mobKey(p.side, x, y);
+      let has;
+      if (sign > 0) {
+        has = cannonHasMount(board, x, y) ? 1 : 0;
+        this.screenMap.set(key, has);
+      } else {
+        has = this.screenMap.get(key) || 0;
+        this.screenMap.delete(key);
+      }
+      c.cannon += sign * has;
+    }
+
+    if (p.type === "z") {
+      const key = mobKey(p.side, x, y);
+      let linked;
+      if (sign > 0) {
+        linked = pawnLinked(board, x, y, p.side) ? 1 : 0;
+        this.linkMap.set(key, linked);
+      } else {
+        linked = this.linkMap.get(key) || 0;
+        this.linkMap.delete(key);
+      }
+      c.link += sign * linked;
+    }
+
     if (MOBILITY_TYPES.has(p.type)) {
       const key = mobKey(p.side, x, y);
       let mob;
@@ -179,35 +240,59 @@ export class EvalTracker {
     this.mobMap.set(key, now);
   }
 
+  /** 重算炮架状态并差分。 */
+  _refreshScreen(p, x, y, board) {
+    const key = mobKey(p.side, x, y);
+    const now = cannonHasMount(board, x, y) ? 1 : 0;
+    const old = this.screenMap.get(key) || 0;
+    this.c[p.side].cannon += now - old;
+    this.screenMap.set(key, now);
+  }
+
+  /** 重算并排兵配对并差分。 */
+  _refreshLink(p, x, y, board) {
+    const key = mobKey(p.side, x, y);
+    const now = pawnLinked(board, x, y, p.side) ? 1 : 0;
+    const old = this.linkMap.get(key) || 0;
+    this.c[p.side].link += now - old;
+    this.linkMap.set(key, now);
+  }
+
   /**
-   * 刷新挡子变化可能影响到的邻接棋子机动：
+   * 刷新挡子变化可能影响到的邻接棋子：
    * 车/炮取与起止格同行或同列者；马取腿位（相邻一格）与马步落点；
-   * 兵取前方一格与过河后左右邻格。
+   * 兵取前方一格与过河后左右邻格；并排兵关系受同行邻格变化影响。
    */
   _refreshNeighbors(board, squares) {
     for (let y = 0; y < ROWS; y++) {
       for (let x = 0; x < COLS; x++) {
         const p = board[y][x];
         if (!p) continue;
-        let affected = false;
         if (p.type === "c" || p.type === "p") {
-          affected = squares.some(([sx, sy]) => sy === y || sx === x);
+          if (squares.some(([sx, sy]) => sy === y || sx === x)) {
+            this._refreshMob(p, x, y, board);
+            if (p.type === "p") this._refreshScreen(p, x, y, board);
+          }
         } else if (p.type === "m") {
-          affected = squares.some(([sx, sy]) => {
+          const affected = squares.some(([sx, sy]) => {
             const dx = Math.abs(sx - x);
             const dy = Math.abs(sy - y);
             const leg = dx + dy === 1;
             const dest = (dx === 2 && dy === 1) || (dx === 1 && dy === 2);
             return leg || dest;
           });
+          if (affected) this._refreshMob(p, x, y, board);
         } else if (p.type === "z") {
           const fwd = p.side === 1 ? -1 : 1;
-          affected = squares.some(([sx, sy]) =>
+          const mobAffected = squares.some(([sx, sy]) =>
             (sy === y + fwd && sx === x) || (sy === y && Math.abs(sx - x) === 1));
+          const linkAffected = squares.some(([sx, sy]) =>
+            sy === y && Math.abs(sx - x) <= 1);
+          if (mobAffected) this._refreshMob(p, x, y, board);
+          if (linkAffected) this._refreshLink(p, x, y, board);
         } else {
           continue;
         }
-        if (affected) this._refreshMob(p, x, y, board);
       }
     }
   }
@@ -250,6 +335,8 @@ export class EvalTracker {
       + c.pawnCrossed * WEIGHTS.pawnCrossed
       + c.pawnCenter * WEIGHTS.pawnCenter
       + c.center * WEIGHTS.centerPiece
+      + c.cannon * WEIGHTS.cannonMount
+      + c.link * WEIGHTS.pawnLink
       + defense;
   }
 
