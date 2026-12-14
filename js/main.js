@@ -17,6 +17,10 @@ const els = {
   undoBtn: document.getElementById("undo"),
   restartBtn: document.getElementById("restart"),
   trainBtn: document.getElementById("train"),
+  resignBtn: document.getElementById("resign"),
+  exportBtn: document.getElementById("export"),
+  redBtn: document.getElementById("side-red"),
+  blackBtn: document.getElementById("side-black"),
 };
 
 // 搜索优先放到独立 Worker 后台线程，避免长搜索阻塞 UI；用工厂惰性创建，

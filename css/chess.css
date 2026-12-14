@@ -278,6 +278,17 @@ html, body {
 .btn:active { transform: scale(.95); }
 .btn:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 
+.btn.active {
+  background: linear-gradient(180deg, var(--gold), #8a6420);
+  border-color: var(--gold);
+}
+.btn.danger {
+  background: linear-gradient(180deg, #a83a2e, #6e1f18);
+  border-color: #7c261d;
+}
+.side-group { margin-bottom: 4px; }
+.side-btn { flex: 1 1 auto; }
+
 /* 窄屏：侧栏换到棋盘下方 */
 @media (max-width: 640px) {
   :root { --board-size: min(94vw, 56vh); }

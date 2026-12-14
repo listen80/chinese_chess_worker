@@ -7,25 +7,27 @@
 
 import { Board } from "../domain/board.js";
 import { moveText } from "../domain/notation.js";
+import { openingMove } from "../domain/opening.js";
 import { BoardView } from "../view/boardView.js";
 import { PieceView, MoveHintLayer, LastMoveLayer } from "../view/pieceView.js";
 import { PointerInput } from "../view/touch.js";
 import { pointToCell } from "../view/geometry.js";
 import { AIService } from "./aiService.js";
-
-// 玩家执红（1），AI 执黑（-1）
-const HUMAN = 1;
-const AI = -1;
+import { blip } from "./sound.js";
 
 export class GameController {
   /**
-   * @param {object} els DOM 引用 {board, pieceLayer, hintLayer, moves, msg, hintBtn, undoBtn, restartBtn, trainBtn}
-   * @param {{depth?:number}} [opts]
+   * @param {object} els DOM 引用
+   * @param {{depth?:number, humanSide?:1|-1}} [opts]
    */
   constructor(els, opts = {}) {
     this.els = els;
     this.board = new Board();
     this.ai = new AIService({ depth: opts.depth ?? 3, workerFactory: opts.workerFactory ?? null, timeMs: opts.timeMs ?? 0 });
+
+    // 玩家执红(1)先行 / 执黑(-1)后手；AI 为另一方
+    this.humanSide = opts.humanSide === -1 ? -1 : 1;
+    this.aiSide = -this.humanSide;
 
     this.pieceViews = new Map(); // key = `${x},${y}` -> PieceView
     this.selected = null; // {x,y,view,moves}
@@ -42,7 +44,10 @@ export class GameController {
     window.addEventListener("resize", () => this._resize());
 
     this.renderAll();
-    this.say("红方先行");
+    this._syncSideButtons();
+    this.say(this.humanSide === 1 ? "红方先行" : "黑方先行，AI 执红");
+    // 玩家执黑时，AI（红方）先行
+    if (this.humanSide === -1) this._aiMove();
   }
 
   /* ---------- 渲染 ---------- */
@@ -102,7 +107,7 @@ export class GameController {
 
   handlePress(px, py) {
     if (this.over || this.busy) return;
-    if (this.board.turn !== HUMAN) return;
+    if (this.board.turn !== this.humanSide) return;
 
     const cell = pointToCell(px, py, this.size.width, this.size.height);
     if (!cell) return;
@@ -117,7 +122,7 @@ export class GameController {
         return;
       }
       // 点到己方另一子 → 改选
-      if (piece && piece.side === HUMAN) {
+      if (piece && piece.side === this.humanSide) {
         this.select(x, y);
         return;
       }
@@ -126,7 +131,7 @@ export class GameController {
       return;
     }
 
-    if (piece && piece.side === HUMAN) this.select(x, y);
+    if (piece && piece.side === this.humanSide) this.select(x, y);
   }
 
   select(x, y) {
@@ -159,29 +164,53 @@ export class GameController {
     if (movedView) this.pieceViews.set(`${tx},${ty}`, movedView);
   }
 
+  /** 落子并刷新视图/棋谱/提示音；record 为 Board.move 返回值。 */
+  _applyMove(from, to, record) {
+    this._syncView(from, to);
+    this.lastMove.show(from, to, this.size);
+    this.clearSelection();
+    this.refreshMoveList();
+    blip(record.captured ? "capture" : "move");
+  }
+
   commitMove(fx, fy, tx, ty) {
     const result = this.board.move(fx, fy, tx, ty);
     if (!result) return;
 
-    this._syncView([fx, fy], [tx, ty]);
-    this.lastMove.show([fx, fy], [tx, ty], this.size);
-    this.clearSelection();
-    this.refreshMoveList();
+    this._applyMove([fx, fy], [tx, ty], result);
 
     if (this.checkTerminal()) return;
-    this.say("AI 思考中…", "thinking");
+    this._aiMove();
+  }
+
+  /** AI 应招：开局阶段先用轻量开局偏好，否则走搜索引擎。 */
+  _aiMove() {
+    this.say(this.aiSide === 1 ? "红方思考中…" : "黑方思考中…", "thinking");
     this.busy = true;
-    this.ai.calculate(this.board.board, AI).then((best) => {
+
+    const book = openingMove(this.board.board, this.aiSide, this.board.legalMovesOf(this.aiSide));
+    if (book) {
+      const record = this.board.move(...book.from, ...book.to);
+      if (record) {
+        this.busy = false;
+        this._applyMove(book.from, book.to, record);
+        if (this.checkTerminal()) return;
+        this.say(this.humanSide === 1 ? "轮到红方" : "轮到黑方");
+        return;
+      }
+    }
+
+    this.ai.calculate(this.board.board, this.aiSide).then((best) => {
       this.busy = false;
-      if (!best) { this.finish("黑方无路可走，红方胜！"); return; }
+      if (!best) {
+        this.finish(this.humanSide === 1 ? "黑方无路可走，红方胜！" : "红方无路可走，黑方胜！");
+        return;
+      }
       const r = this.board.move(...best.from, ...best.to);
       if (!r) return;
-      this._syncView(best.from, best.to);
-      this.lastMove.show(best.from, best.to, this.size);
-      this.clearSelection();
-      this.refreshMoveList();
+      this._applyMove(best.from, best.to, r);
       if (this.checkTerminal()) return;
-      this.say("轮到红方");
+      this.say(this.humanSide === 1 ? "轮到红方" : "轮到黑方");
     });
   }
 
@@ -202,7 +231,8 @@ export class GameController {
       return true;
     }
     if (this.board.inCheck(next)) {
-      this.say(next === HUMAN ? "将军！请应将" : "将军！");
+      this.say(next === this.humanSide ? "将军！请应将" : "将军！");
+      blip("check");
     }
     return false;
   }
@@ -212,6 +242,7 @@ export class GameController {
     this.busy = false;
     this.ai.cancel();
     this.say(msg, "over");
+    blip("win");
   }
 
   /* ---------- 按钮 ---------- */
@@ -221,6 +252,10 @@ export class GameController {
     this.els.restartBtn?.addEventListener("click", () => this.restart());
     this.els.hintBtn?.addEventListener("click", () => this.hint());
     this.els.trainBtn?.addEventListener("click", () => this.train());
+    this.els.resignBtn?.addEventListener("click", () => this.resign());
+    this.els.exportBtn?.addEventListener("click", () => this.exportRecord());
+    this.els.redBtn?.addEventListener("click", () => this.restart(1));
+    this.els.blackBtn?.addEventListener("click", () => this.restart(-1));
   }
 
   undo() {
@@ -229,17 +264,25 @@ export class GameController {
     // 撤两步：AI 一步 + 玩家一步，回到玩家回合
     const a = this.board.undo();
     if (!a) return;
-    if (this.board.turn === AI) this.board.undo();
+    if (this.board.turn === this.aiSide) this.board.undo();
     this.over = false;
     this.busy = false;
     this.clearSelection();
     this.lastMove.clear();
     this.renderAll();
     this.refreshMoveList();
-    this.say("已悔棋，轮到红方");
+    this.say(this.humanSide === 1 ? "已悔棋，轮到红方" : "已悔棋，轮到黑方");
   }
 
-  restart() {
+  /**
+   * 重开；可切换执子方。
+   * @param {1|-1} [side] 不传则沿用当前执子方
+   */
+  restart(side) {
+    if (side === 1 || side === -1) {
+      this.humanSide = side;
+      this.aiSide = -side;
+    }
     this.ai.cancel(); // 丢弃在途 AI 结果
     this.board.reset();
     this.over = false;
@@ -248,17 +291,51 @@ export class GameController {
     this.lastMove.clear();
     this.renderAll();
     this.refreshMoveList();
-    this.say("红方先行");
+    this._syncSideButtons();
+    this.say(this.humanSide === 1 ? "红方先行" : "黑方先行，AI 执红");
+    if (this.humanSide === -1) this._aiMove();
   }
 
   /** 提示：给出当前玩家的最佳着法（高亮短暂提示）。 */
   hint() {
-    if (this.over || this.busy || this.board.turn !== HUMAN) return;
-    this.ai.calculate(this.board.board, HUMAN).then((best) => {
+    if (this.over || this.busy || this.board.turn !== this.humanSide) return;
+    this.ai.calculate(this.board.board, this.humanSide).then((best) => {
       if (!best) return;
       const [fx, fy] = best.from;
       this.select(fx, fy);
     });
+  }
+
+  /** 玩家认输。 */
+  resign() {
+    if (this.over) return;
+    this.finish(this.humanSide === 1 ? "你认输，黑方胜！" : "你认输，红方胜！");
+  }
+
+  /** 导出棋谱为 txt。 */
+  exportRecord() {
+    if (this.board.history.length === 0) {
+      this.say("暂无棋谱可导出");
+      return;
+    }
+    const lines = this.board.history.map((h, i) =>
+      `${i + 1}. ${moveText(h.moved, h.from[0], h.from[1], h.to[0], h.to[1])}`
+    );
+    const text = `中国象棋棋谱\n执${this.humanSide === 1 ? "红" : "黑"}\n共 ${this.board.history.length} 手\n\n${lines.join("\n")}`;
+    const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "chinese-chess-record.txt";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(a.href);
+  }
+
+  /** 同步执子方按钮高亮态。 */
+  _syncSideButtons() {
+    this.els.redBtn?.classList.toggle("active", this.humanSide === 1);
+    this.els.blackBtn?.classList.toggle("active", this.humanSide === -1);
   }
 
   /** 训练：双方自动对弈到终局或上限，仅调试用。 */
