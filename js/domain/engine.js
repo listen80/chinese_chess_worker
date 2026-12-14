@@ -330,7 +330,9 @@ function quiescence(proxy, side, alpha, beta, cache, killers, history, ply, trac
   if (stand > alpha) alpha = stand;
 
   const captures = orderedMoves(proxy.board, side).filter((m) => m.captured);
-  captures.sort((a, b) => (PIECE_VALUE[b.captured.type] - PIECE_VALUE[a.captured.type]));
+  // MVV-LVA：被吃子价值 ×10 − 走子价值，高价值战利品用低价值子换的着法优先，加快 beta 剪枝
+  const capScore = (m) => PIECE_VALUE[m.captured.type] * 10 - PIECE_VALUE[m.piece.type];
+  captures.sort((a, b) => capScore(b) - capScore(a));
 
   for (const mv of captures) {
     checkBudget(budget);
