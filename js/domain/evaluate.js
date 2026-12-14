@@ -31,6 +31,7 @@ export const WEIGHTS = {
   cannonMount: 8,     // 有架炮每门
   pawnLink: 6,        // 并排兵每对（按左邻计数，不重复）
   pawnDepth: 2,       // 兵向前推进每格（纵深）
+  rookOpen: 10,       // 开放线车每枚（纵线无己方兵）
   checkPenalty: 18,   // 被将军叶子扣分
 };
 
@@ -67,6 +68,15 @@ export function pawnDepth(side, y) {
   return side === 1 ? 9 - y : y;
 }
 
+/** 车所在纵线无己方兵，视为开放线（车在通车/通线上威力更大）。 */
+export function rookOpenFile(board, x, side) {
+  for (let y = 0; y < ROWS; y++) {
+    const p = board[y][x];
+    if (p && p.side === side && p.type === "z") return false;
+  }
+  return true;
+}
+
 /**
  * 统计单方累计估值（该方正视角，越大越优）。
  * @param {Array} board 棋盘二维数组
@@ -84,6 +94,7 @@ function sideScore(board, side) {
   let cannons = 0;
   let pawnLinks = 0;
   let pawnDepthSteps = 0;
+  let openRooks = 0;
 
   for (let y = 0; y < ROWS; y++) {
     for (let x = 0; x < COLS; x++) {
@@ -98,6 +109,7 @@ function sideScore(board, side) {
       }
 
       if (p.type === "p" && cannonHasMount(board, x, y)) cannons++;
+      if (p.type === "c" && rookOpenFile(board, x, side)) openRooks++;
       if (p.type === "z") {
         const crossed = side === 1 ? y <= 4 : y >= 5;
         if (crossed) pawnCrossed++;
@@ -126,6 +138,7 @@ function sideScore(board, side) {
     + cannons * WEIGHTS.cannonMount
     + pawnLinks * WEIGHTS.pawnLink
     + pawnDepthSteps * WEIGHTS.pawnDepth
+    + openRooks * WEIGHTS.rookOpen
     + defense
     - check;
 }
@@ -153,7 +166,7 @@ export function evaluateSide(board, side) {
 /* ------------------------------------------------------------------ */
 
 function freshCounters() {
-  return { material: 0, psq: 0, pawnCrossed: 0, pawnCenter: 0, center: 0, adv: 0, ele: 0, mob: 0, cannon: 0, link: 0, depth: 0 };
+  return { material: 0, psq: 0, pawnCrossed: 0, pawnCenter: 0, center: 0, adv: 0, ele: 0, mob: 0, cannon: 0, link: 0, depth: 0, open: 0 };
 }
 
 const mobKey = (side, x, y) => `${side},${x},${y}`;
@@ -171,6 +184,7 @@ export class EvalTracker {
     this.mobMap = new Map(); // `${side},x,y` -> 该子当前机动格数
     this.screenMap = new Map(); // 有架炮登记：1 / 0
     this.linkMap = new Map(); // 并排兵登记：1 / 0
+    this.openMap = new Map(); // 开放线车登记：1 / 0
     this.init(board);
   }
 
@@ -212,6 +226,19 @@ export class EvalTracker {
         this.screenMap.delete(key);
       }
       c.cannon += sign * has;
+    }
+
+    if (p.type === "c") {
+      const key = mobKey(p.side, x, y);
+      let open;
+      if (sign > 0) {
+        open = rookOpenFile(board, x, p.side) ? 1 : 0;
+        this.openMap.set(key, open);
+      } else {
+        open = this.openMap.get(key) || 0;
+        this.openMap.delete(key);
+      }
+      c.open += sign * open;
     }
 
     if (p.type === "z") {
@@ -269,6 +296,15 @@ export class EvalTracker {
     this.linkMap.set(key, now);
   }
 
+  /** 重算车开放线状态并差分。 */
+  _refreshOpen(p, x, y, board) {
+    const key = mobKey(p.side, x, y);
+    const now = rookOpenFile(board, x, p.side) ? 1 : 0;
+    const old = this.openMap.get(key) || 0;
+    this.c[p.side].open += now - old;
+    this.openMap.set(key, now);
+  }
+
   /**
    * 刷新挡子变化可能影响到的邻接棋子：
    * 车/炮取与起止格同行或同列者；马取腿位（相邻一格）与马步落点；
@@ -283,6 +319,7 @@ export class EvalTracker {
           if (squares.some(([sx, sy]) => sy === y || sx === x)) {
             this._refreshMob(p, x, y, board);
             if (p.type === "p") this._refreshScreen(p, x, y, board);
+            if (p.type === "c") this._refreshOpen(p, x, y, board);
           }
         } else if (p.type === "m") {
           const affected = squares.some(([sx, sy]) => {
@@ -349,6 +386,7 @@ export class EvalTracker {
       + c.cannon * WEIGHTS.cannonMount
       + c.link * WEIGHTS.pawnLink
       + c.depth * WEIGHTS.pawnDepth
+      + c.open * WEIGHTS.rookOpen
       + defense;
   }
 
