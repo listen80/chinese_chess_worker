@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>中国象棋</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%E2%99%9F%3C/text%3E%3C/svg%3E" />
+  <link href="css/chess.css" rel="stylesheet" type="text/css" />
+</head>
+
+<body>
+  <div id="wrap">
+    <main id="game">
+      <header id="titleBar">
+        <h1>中国象棋</h1>
+        <span class="subtitle">红先 · 人机对弈</span>
+      </header>
+      <div id="boardPanel">
+        <div id="container">
+          <div id="lines"></div>
+          <div id="hints"></div>
+          <div id="lastmove"></div>
+          <div id="mans"></div>
+        </div>
+        <div id="msg" role="status">红方先行</div>
+      </div>
+      <aside id="sidePanel">
+        <ol id="moves"></ol>
+        <div class="btn-group">
+          <button class="btn" id="hint">提示</button>
+          <button class="btn" id="undo">悔棋</button>
+          <button class="btn" id="train">训练</button>
+          <button class="btn" id="restart">重开</button>
+        </div>
+      </aside>
+    </main>
+  </div>
+  <script type="module" src="js/main.js"></script>
+</body>
+
+</html>
