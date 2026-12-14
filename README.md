@@ -130,7 +130,7 @@ index.html                页面骨架、标题栏、消息条与按钮（提示
 
 ## 运行与复核
 
-- 静态服务在项目根启动后访问 `examples/chinese_chess_worker/index.html`（ES Module 需 http(s)，不可 `file://`）。
+- 在本目录启动静态服务后访问 `index.html`（ES Module 与 Worker 需 http(s)，不可 `file://`）。
 - 纯逻辑可在 Node 直接导入 `domain/` 模块做对弈回归；`node --check` 校验各 JS 语法。
 - 已复核：标准开局 32 子；点选出落点；红走子后 AI 应招、记谱正确、吃子减子；悔棋撤两步回 32 子红方回合；重开复位；depth2/3 自对弈无非法着法、无死循环；悔棋后重复局面计数正确回退。估值复核：对称开局估值为 0，红方多一车为正分；增量跟踪器走子/悔棋后与全量估值逐布一致（parity=0）。Worker 复核：无头浏览器拉起模块 Worker，红走子后由 Worker 回传 AI 应招，着法记录与消息正确，主线程无 JS 异常。
 
