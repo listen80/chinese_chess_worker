@@ -11,7 +11,8 @@
  *  6. 中路控制：非兵棋子占据中路(x∈3..5)给小奖励。
  *  7. 炮架：炮四方向上存在遮挡子（可作炮架打子）给奖励。
  *  8. 兵阵连通：己方兵横向相邻成对给奖励，强化兵阵联防。
- *  9. 被将军惩罚：叶子局面己方被将军扣分，避免静止搜索无视杀机。
+ *  9. 兵卒纵深：兵每向敌方方向推进一格给渐进加分，体现逼近九宫的压力。
+ * 10. 被将军惩罚：叶子局面己方被将军扣分，避免静止搜索无视杀机。
  *
  * 所有权重集中在 WEIGHTS，便于按对局结果调参；机动只统计 c/m/p/z，控制叶子开销。
  */
@@ -29,6 +30,7 @@ export const WEIGHTS = {
   centerPiece: 3,      // 非兵棋子占中路每枚
   cannonMount: 8,     // 有架炮每门
   pawnLink: 6,        // 并排兵每对（按左邻计数，不重复）
+  pawnDepth: 2,       // 兵向前推进每格（纵深）
   checkPenalty: 18,   // 被将军叶子扣分
 };
 
@@ -60,6 +62,11 @@ export function pawnLinked(board, x, y, side) {
     && board[y][x - 1].type === "z");
 }
 
+/** 兵已向敌方方向推进的格数：红方自 y=9 上行，黑方自 y=0 下行。 */
+export function pawnDepth(side, y) {
+  return side === 1 ? 9 - y : y;
+}
+
 /**
  * 统计单方累计估值（该方正视角，越大越优）。
  * @param {Array} board 棋盘二维数组
@@ -76,6 +83,7 @@ function sideScore(board, side) {
   let elephants = 0;
   let cannons = 0;
   let pawnLinks = 0;
+  let pawnDepthSteps = 0;
 
   for (let y = 0; y < ROWS; y++) {
     for (let x = 0; x < COLS; x++) {
@@ -95,6 +103,7 @@ function sideScore(board, side) {
         if (crossed) pawnCrossed++;
         if (inCenter(x)) pawnCenter++;
         if (pawnLinked(board, x, y, side)) pawnLinks++;
+        pawnDepthSteps += pawnDepth(side, y);
       } else if (inCenter(x)) {
         centerPieces++;
       }
@@ -116,6 +125,7 @@ function sideScore(board, side) {
     + centerPieces * WEIGHTS.centerPiece
     + cannons * WEIGHTS.cannonMount
     + pawnLinks * WEIGHTS.pawnLink
+    + pawnDepthSteps * WEIGHTS.pawnDepth
     + defense
     - check;
 }
@@ -143,7 +153,7 @@ export function evaluateSide(board, side) {
 /* ------------------------------------------------------------------ */
 
 function freshCounters() {
-  return { material: 0, psq: 0, pawnCrossed: 0, pawnCenter: 0, center: 0, adv: 0, ele: 0, mob: 0, cannon: 0, link: 0 };
+  return { material: 0, psq: 0, pawnCrossed: 0, pawnCenter: 0, center: 0, adv: 0, ele: 0, mob: 0, cannon: 0, link: 0, depth: 0 };
 }
 
 const mobKey = (side, x, y) => `${side},${x},${y}`;
@@ -183,6 +193,7 @@ export class EvalTracker {
       const crossed = p.side === 1 ? y <= 4 : y >= 5;
       if (crossed) c.pawnCrossed += sign;
       if (inCenter(x)) c.pawnCenter += sign;
+      c.depth += sign * pawnDepth(p.side, y);
     } else if (inCenter(x)) {
       c.center += sign;
     }
@@ -337,6 +348,7 @@ export class EvalTracker {
       + c.center * WEIGHTS.centerPiece
       + c.cannon * WEIGHTS.cannonMount
       + c.link * WEIGHTS.pawnLink
+      + c.depth * WEIGHTS.pawnDepth
       + defense;
   }
 
